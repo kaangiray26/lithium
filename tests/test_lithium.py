@@ -38,7 +38,10 @@ def write_fake_dxvk_dlls(build_dir):
 def test_dyld_wrapped_command():
     result = lithium._dyld_wrapped_command("wine", "cmd", "/c", "echo hi")
     assert result[:3] == ["arch", "-x86_64", "/usr/bin/env"]
-    assert result[3] == f"DYLD_FALLBACK_LIBRARY_PATH={lithium.DYLD_FALLBACK_LIBRARY_PATH_VALUE}"
+    assert (
+        result[3]
+        == f"DYLD_FALLBACK_LIBRARY_PATH={lithium.DYLD_FALLBACK_LIBRARY_PATH_VALUE}"
+    )
     assert result[4:] == ["wine", "cmd", "/c", "echo hi"]
 
 
@@ -62,7 +65,10 @@ def test_detect_lithium_root_installed_uses_app_support(monkeypatch, tmp_path):
     site_packages_lithium.mkdir(parents=True)
     monkeypatch.setattr(lithium, "PACKAGE_DIR", site_packages_lithium)
     monkeypatch.delenv("LITHIUM_DATA_DIR", raising=False)
-    assert lithium._detect_lithium_root() == Path.home() / "Library" / "Application Support" / "lithium"
+    assert (
+        lithium._detect_lithium_root()
+        == Path.home() / "Library" / "Application Support" / "lithium"
+    )
 
 
 def test_detect_lithium_root_installed_respects_override(monkeypatch, tmp_path):
@@ -105,7 +111,7 @@ def test_lithium_wine_exec_env_and_command(monkeypatch, tmp_path):
 
     captured = {}
 
-    def fake_run(command, env=None):
+    def fake_run(command, env=None, **kwargs):
         captured["command"] = command
         captured["env"] = env
 
@@ -117,7 +123,9 @@ def test_lithium_wine_exec_env_and_command(monkeypatch, tmp_path):
     monkeypatch.setattr(lithium.subprocess, "run", fake_run)
 
     prefix_dir = tmp_path / "prefixes" / "silksong"
-    rc = lithium.lithium_wine_exec(prefix_dir, "cmd", "/c", "echo hi", extra_dll_overrides="mscoree=")
+    rc = lithium.lithium_wine_exec(
+        prefix_dir, "cmd", "/c", "echo hi", extra_dll_overrides="mscoree="
+    )
     assert rc == 0
 
     # command should be wrapped via _dyld_wrapped_command, targeting our wine binary
@@ -139,7 +147,7 @@ def test_lithium_wine_exec_sets_winedebug_when_given(monkeypatch, tmp_path):
 
     captured = {}
 
-    def fake_run(command, env=None):
+    def fake_run(command, env=None, **kwargs):
         captured["env"] = env
 
         class Result:
@@ -149,7 +157,9 @@ def test_lithium_wine_exec_sets_winedebug_when_given(monkeypatch, tmp_path):
 
     monkeypatch.setattr(lithium.subprocess, "run", fake_run)
 
-    lithium.lithium_wine_exec(tmp_path / "prefixes" / "silksong", "cmd", winedebug="+relay,+server")
+    lithium.lithium_wine_exec(
+        tmp_path / "prefixes" / "silksong", "cmd", winedebug="+relay,+server"
+    )
     assert captured["env"]["WINEDEBUG"] == "+relay,+server"
 
 
@@ -161,7 +171,7 @@ def test_lithium_wine_exec_no_winedebug_key_by_default(monkeypatch, tmp_path):
 
     captured = {}
 
-    def fake_run(command, env=None):
+    def fake_run(command, env=None, **kwargs):
         captured["env"] = env
 
         class Result:
@@ -192,7 +202,9 @@ def test_run_command_passes_debug_flag_through(monkeypatch, tmp_path):
 
     monkeypatch.setattr(lithium, "lithium_wine_exec", fake_exec)
 
-    result = runner.invoke(lithium.app, ["run", "silksong", "cmd", "--debug=+relay", "/c", "echo hi"])
+    result = runner.invoke(
+        lithium.app, ["run", "silksong", "cmd", "--debug=+relay", "/c", "echo hi"]
+    )
     assert result.exit_code == 0
     assert captured["winedebug"] == "+relay"
     # --debug shouldn't leak into the passthrough args meant for the exe
@@ -210,7 +222,7 @@ def test_lithium_winetricks_exec_env(monkeypatch, tmp_path):
 
     captured = {}
 
-    def fake_run(command, env=None):
+    def fake_run(command, env=None, **kwargs):
         captured["command"] = command
         captured["env"] = env
 
@@ -264,7 +276,9 @@ def test_dxvk_version_none_when_missing(monkeypatch, tmp_path):
 def test_dxvk_version_reads_generated_header(monkeypatch, tmp_path):
     build_dir = tmp_path / "dxvk-build"
     build_dir.mkdir()
-    (build_dir / "version.h").write_text('#pragma once\n\n#define DXVK_VERSION "v9.9.9-1-gabc123"\n')
+    (build_dir / "version.h").write_text(
+        '#pragma once\n\n#define DXVK_VERSION "v9.9.9-1-gabc123"\n'
+    )
     monkeypatch.setattr(lithium, "DXVK_MESON_BUILD_DIR", build_dir)
     assert lithium._dxvk_version() == "v9.9.9-1-gabc123"
 
@@ -300,7 +314,9 @@ def test_run_helper_non_quiet_is_default(monkeypatch):
 def test_clean_nothing_to_clean(monkeypatch, tmp_path):
     monkeypatch.setattr(lithium, "WINE_BUILD_DIR", tmp_path / "build" / "wine")
     monkeypatch.setattr(lithium, "DXVK_MESON_BUILD_DIR", tmp_path / "build" / "dxvk")
-    monkeypatch.setattr(lithium, "DXVK32_MESON_BUILD_DIR", tmp_path / "build" / "dxvk32")
+    monkeypatch.setattr(
+        lithium, "DXVK32_MESON_BUILD_DIR", tmp_path / "build" / "dxvk32"
+    )
     result = runner.invoke(lithium.app, ["clean"])
     assert result.exit_code == 0
     assert "Nothing to clean" in result.output
@@ -313,7 +329,9 @@ def test_clean_removes_build_dirs_with_force(monkeypatch, tmp_path):
     (dxvk_build / "src").mkdir(parents=True)
     monkeypatch.setattr(lithium, "WINE_BUILD_DIR", wine_build)
     monkeypatch.setattr(lithium, "DXVK_MESON_BUILD_DIR", dxvk_build)
-    monkeypatch.setattr(lithium, "DXVK32_MESON_BUILD_DIR", tmp_path / "build" / "dxvk32")
+    monkeypatch.setattr(
+        lithium, "DXVK32_MESON_BUILD_DIR", tmp_path / "build" / "dxvk32"
+    )
 
     result = runner.invoke(lithium.app, ["clean", "--force"])
     assert result.exit_code == 0
@@ -326,7 +344,9 @@ def test_clean_aborts_without_confirmation(monkeypatch, tmp_path):
     wine_build.mkdir(parents=True)
     monkeypatch.setattr(lithium, "WINE_BUILD_DIR", wine_build)
     monkeypatch.setattr(lithium, "DXVK_MESON_BUILD_DIR", tmp_path / "build" / "dxvk")
-    monkeypatch.setattr(lithium, "DXVK32_MESON_BUILD_DIR", tmp_path / "build" / "dxvk32")
+    monkeypatch.setattr(
+        lithium, "DXVK32_MESON_BUILD_DIR", tmp_path / "build" / "dxvk32"
+    )
 
     result = runner.invoke(lithium.app, ["clean"], input="n\n")
     assert result.exit_code != 0
@@ -338,7 +358,9 @@ def test_clean_moltenvk_flag_includes_package_dir(monkeypatch, tmp_path):
     package_dir.mkdir(parents=True)
     monkeypatch.setattr(lithium, "WINE_BUILD_DIR", tmp_path / "build" / "wine")
     monkeypatch.setattr(lithium, "DXVK_MESON_BUILD_DIR", tmp_path / "build" / "dxvk")
-    monkeypatch.setattr(lithium, "DXVK32_MESON_BUILD_DIR", tmp_path / "build" / "dxvk32")
+    monkeypatch.setattr(
+        lithium, "DXVK32_MESON_BUILD_DIR", tmp_path / "build" / "dxvk32"
+    )
     monkeypatch.setattr(lithium, "MOLTENVK_PACKAGE_DIR", package_dir)
 
     result = runner.invoke(lithium.app, ["clean", "--moltenvk", "--force"])
@@ -372,8 +394,10 @@ def _setup_packageable_stack(monkeypatch, tmp_path):
     (moltenvk_dir / "libMoltenVK.dylib").write_bytes(b"fake-dylib")
     monkeypatch.setattr(lithium, "MOLTENVK_DYLIB_DIR", moltenvk_dir)
 
-    def fake_run(command, cwd=None, env=None):
-        destdir = next(arg.split("=", 1)[1] for arg in command if arg.startswith("DESTDIR="))
+    def fake_run(command, cwd=None, env=None, **kwargs):
+        destdir = next(
+            arg.split("=", 1)[1] for arg in command if arg.startswith("DESTDIR=")
+        )
         bin_dir = Path(destdir) / "usr" / "local" / "bin"
         bin_dir.mkdir(parents=True, exist_ok=True)
         (bin_dir / "wine").write_bytes(b"fake-installed-wine")
@@ -422,7 +446,9 @@ def test_package_produces_archive_and_checksum(monkeypatch, tmp_path):
 
         import json
 
-        manifest = json.loads(tar.extractfile(f"{base}/manifest.json").read())
+        manifest_file = tar.extractfile(f"{base}/manifest.json")
+        assert manifest_file is not None
+        manifest = json.loads(manifest_file.read())
         assert manifest["arch"] == "arm64"
         assert manifest["wine_ref"] == "unknown"
 
@@ -494,7 +520,7 @@ def test_wineserver_pids_matches_exact_command(monkeypatch, tmp_path):
     wineserver_bin = tmp_path / "wineserver"
     monkeypatch.setattr(lithium, "WINESERVER_BIN", wineserver_bin)
 
-    def fake_run(command, capture_output=None, text=None):
+    def fake_run(command, capture_output=None, text=None, **kwargs):
         class Result:
             stdout = (
                 f"111 {wineserver_bin}\n"
@@ -514,7 +540,7 @@ def test_wineserver_prefix_matches_open_directory(monkeypatch, tmp_path):
     (prefixes_dir / "other").mkdir(parents=True)
     monkeypatch.setattr(lithium, "PREFIXES_DIR", prefixes_dir)
 
-    def fake_run(command, capture_output=None, text=None):
+    def fake_run(command, capture_output=None, text=None, **kwargs):
         class Result:
             returncode = 0
             stdout = f"wineserve 111 user 4r DIR ... {prefixes_dir / 'silksong'}\n"
@@ -530,7 +556,7 @@ def test_running_exe_ignores_windows_style_paths(monkeypatch, tmp_path):
     prefix_dir.mkdir(parents=True)
     game_exe = prefix_dir / "drive_c" / "Games" / "Silksong.exe"
 
-    def fake_run(command, capture_output=None, text=None):
+    def fake_run(command, capture_output=None, text=None, **kwargs):
         class Result:
             stdout = (
                 "111 C:\\windows\\system32\\winedevice.exe\n"  # wine-internal, ignored
@@ -547,7 +573,7 @@ def test_running_exe_none_when_idle(monkeypatch, tmp_path):
     prefix_dir = tmp_path / "prefixes" / "silksong"
     prefix_dir.mkdir(parents=True)
 
-    def fake_run(command, capture_output=None, text=None):
+    def fake_run(command, capture_output=None, text=None, **kwargs):
         class Result:
             stdout = "111 C:\\windows\\system32\\winedevice.exe\n"
 
@@ -569,7 +595,7 @@ def test_ps_command_lists_idle_prefix(monkeypatch, tmp_path):
     (prefixes_dir / "silksong").mkdir(parents=True)
     monkeypatch.setattr(lithium, "PREFIXES_DIR", prefixes_dir)
 
-    def fake_run(command, capture_output=None, text=None):
+    def fake_run(command, capture_output=None, text=None, **kwargs):
         class Result:
             stdout = ""  # nothing running at all
 
@@ -639,7 +665,9 @@ def test_prefix_create_installs_dxvk32_into_syswow64(monkeypatch, tmp_path):
     monkeypatch.setattr(lithium, "DXVK32_BUILD_DIR", dxvk32_build_dir)
 
     monkeypatch.setattr(
-        lithium.subprocess, "run", lambda command, env=None: type("Result", (), {"returncode": 0})()
+        lithium.subprocess,
+        "run",
+        lambda command, env=None, **kwargs: type("Result", (), {"returncode": 0})(),
     )
 
     result = runner.invoke(lithium.app, ["prefix", "create", "batman"])
@@ -647,8 +675,12 @@ def test_prefix_create_installs_dxvk32_into_syswow64(monkeypatch, tmp_path):
 
     prefix_dir = tmp_path / "prefixes" / "batman"
     for sub, dll in lithium.DXVK_DLLS:
-        assert (prefix_dir / "drive_c" / "windows" / "system32" / dll).read_bytes() == b"fake-dll"
-        assert (prefix_dir / "drive_c" / "windows" / "syswow64" / dll).read_bytes() == b"fake-dll"
+        assert (
+            prefix_dir / "drive_c" / "windows" / "system32" / dll
+        ).read_bytes() == b"fake-dll"
+        assert (
+            prefix_dir / "drive_c" / "windows" / "syswow64" / dll
+        ).read_bytes() == b"fake-dll"
 
 
 def test_prefix_create_with_deps_runs_winetricks(monkeypatch, tmp_path):
@@ -659,7 +691,9 @@ def test_prefix_create_with_deps_runs_winetricks(monkeypatch, tmp_path):
     monkeypatch.setattr(lithium, "WINE_BIN", wine_bin)
     monkeypatch.setattr(lithium, "WINESERVER_BIN", wineserver_bin)
     monkeypatch.setattr(lithium, "PREFIXES_DIR", tmp_path / "prefixes")
-    monkeypatch.setattr(lithium.shutil, "which", lambda _name: "/usr/local/bin/winetricks")
+    monkeypatch.setattr(
+        lithium.shutil, "which", lambda _name: "/usr/local/bin/winetricks"
+    )
 
     dxvk_build_dir = tmp_path / "dxvk"
     write_fake_dxvk_dlls(dxvk_build_dir)
@@ -671,7 +705,7 @@ def test_prefix_create_with_deps_runs_winetricks(monkeypatch, tmp_path):
 
     calls = []
 
-    def fake_run(command, env=None):
+    def fake_run(command, env=None, **kwargs):
         calls.append(command)
 
         class Result:
@@ -698,7 +732,9 @@ def test_prefix_create_with_requires_winetricks_installed(monkeypatch, tmp_path)
     monkeypatch.setattr(lithium, "PREFIXES_DIR", tmp_path / "prefixes")
     monkeypatch.setattr(lithium.shutil, "which", lambda _name: None)
 
-    result = runner.invoke(lithium.app, ["prefix", "create", "silksong", "--with", "vcrun2019"])
+    result = runner.invoke(
+        lithium.app, ["prefix", "create", "silksong", "--with", "vcrun2019"]
+    )
     assert result.exit_code == 1
     assert "needs winetricks" in result.output
     # bailed before creating anything
@@ -711,7 +747,9 @@ def test_prefix_create_with_empty_verbs_errors(monkeypatch, tmp_path):
     monkeypatch.setattr(lithium, "WINE_BIN", wine_bin)
     monkeypatch.setattr(lithium, "PREFIXES_DIR", tmp_path / "prefixes")
 
-    result = runner.invoke(lithium.app, ["prefix", "create", "silksong", "--with", " , "])
+    result = runner.invoke(
+        lithium.app, ["prefix", "create", "silksong", "--with", " , "]
+    )
     assert result.exit_code == 1
     assert "lists no verbs" in result.output
 
@@ -728,7 +766,7 @@ def _setup_run_stack(monkeypatch, tmp_path):
 
     calls = []
 
-    def fake_run(command, env=None):
+    def fake_run(command, env=None, **kwargs):
         calls.append(command)
 
         class Result:
@@ -803,7 +841,7 @@ def test_prefix_remove_deletes_with_force(monkeypatch, tmp_path):
     prefixes_dir = tmp_path / "prefixes"
     (prefixes_dir / "silksong" / "drive_c").mkdir(parents=True)
     monkeypatch.setattr(lithium, "PREFIXES_DIR", prefixes_dir)
-    monkeypatch.setattr(lithium, "_wineserver_pids", lambda: [])
+    monkeypatch.setattr(lithium, "_wineserver_pids", list)
 
     result = runner.invoke(lithium.app, ["prefix", "remove", "silksong", "--force"])
     assert result.exit_code == 0
@@ -815,7 +853,7 @@ def test_prefix_remove_aborts_without_confirmation(monkeypatch, tmp_path):
     prefixes_dir = tmp_path / "prefixes"
     (prefixes_dir / "silksong").mkdir(parents=True)
     monkeypatch.setattr(lithium, "PREFIXES_DIR", prefixes_dir)
-    monkeypatch.setattr(lithium, "_wineserver_pids", lambda: [])
+    monkeypatch.setattr(lithium, "_wineserver_pids", list)
 
     result = runner.invoke(lithium.app, ["prefix", "remove", "silksong"], input="n\n")
     assert result.exit_code != 0

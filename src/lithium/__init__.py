@@ -17,9 +17,8 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
 
 import typer
 from rich.console import Console
@@ -75,15 +74,21 @@ WINE_BUILD_DIR = LITHIUM_ROOT / "build" / "wine"
 # (a `make install-lib` tree, different shape than the dev build tree above
 # -- see `_install_wine_runtime`) can be used directly without a full
 # `lithium build`.
-WINE_BIN = Path(os.environ.get("LITHIUM_WINE_BIN", str(WINE_BUILD_DIR / "loader" / "wine")))
+WINE_BIN = Path(
+    os.environ.get("LITHIUM_WINE_BIN", str(WINE_BUILD_DIR / "loader" / "wine"))
+)
 WINESERVER_BIN = Path(
-    os.environ.get("LITHIUM_WINESERVER_BIN", str(WINE_BUILD_DIR / "server" / "wineserver"))
+    os.environ.get(
+        "LITHIUM_WINESERVER_BIN", str(WINE_BUILD_DIR / "server" / "wineserver")
+    )
 )
 
 DXVK_MESON_BUILD_DIR = LITHIUM_ROOT / "build" / "dxvk"
 # Overridable to a `lithium package` archive's `dxvk/` dir, which mirrors
 # this same (subdir, dllname) layout -- see DXVK_DLLS below.
-DXVK_BUILD_DIR = Path(os.environ.get("LITHIUM_DXVK_DIR", str(DXVK_MESON_BUILD_DIR / "src")))
+DXVK_BUILD_DIR = Path(
+    os.environ.get("LITHIUM_DXVK_DIR", str(DXVK_MESON_BUILD_DIR / "src"))
+)
 # (subdir, dllname) pairs, copied into the prefix's system32 on prefix create
 DXVK_DLLS = [
     ("d3d8", "d3d8.dll"),
@@ -101,7 +106,9 @@ DXVK_DLLS = [
 # builtin fallback) makes those games hard-fail at DLL load with no DXVK
 # DLL to find in syswow64 at all. See docs/plan.md Phase 4 follow-up.
 DXVK32_MESON_BUILD_DIR = LITHIUM_ROOT / "build" / "dxvk32"
-DXVK32_BUILD_DIR = Path(os.environ.get("LITHIUM_DXVK32_DIR", str(DXVK32_MESON_BUILD_DIR / "src")))
+DXVK32_BUILD_DIR = Path(
+    os.environ.get("LITHIUM_DXVK32_DIR", str(DXVK32_MESON_BUILD_DIR / "src"))
+)
 
 MOLTENVK_DYLIB_DIR = Path(
     os.environ.get(
@@ -120,9 +127,7 @@ EXTRA_PATH = "/opt/homebrew/opt/bison/bin:/opt/homebrew/bin:/usr/local/bin"
 
 # Wine can't dlopen these x86_64 Homebrew dylibs via the default fallback
 # path in this environment (see docs memory) -- point it at them explicitly.
-DYLD_FALLBACK_LIBRARY_PATH_VALUE = (
-    f"/usr/local/lib:/usr/local/opt/freetype/lib:/usr/local/opt/gnutls/lib:{MOLTENVK_DYLIB_DIR}"
-)
+DYLD_FALLBACK_LIBRARY_PATH_VALUE = f"/usr/local/lib:/usr/local/opt/freetype/lib:/usr/local/opt/gnutls/lib:{MOLTENVK_DYLIB_DIR}"
 
 # Use DXVK's native DLLs instead of Wine's built-in Direct3D implementations.
 WINEDLLOVERRIDES_VALUE = "d3d8,d3d9,d3d10core,d3d11,dxgi=n"
@@ -169,7 +174,9 @@ MOLTENVK_PACKAGE_DIR = MOLTENVK_SRC / "Package"
 
 def require_wine_build() -> None:
     if not os.access(WINE_BIN, os.X_OK):
-        typer.echo(f"error: wine binary not found at {WINE_BIN} (build it first)", err=True)
+        typer.echo(
+            f"error: wine binary not found at {WINE_BIN} (build it first)", err=True
+        )
         raise typer.Exit(1)
 
 
@@ -194,7 +201,9 @@ def _dyld_wrapped_command(*command: str) -> list[str]:
     the same stripping on their own inherited environment regardless.
     """
     return [
-        "arch", "-x86_64", "/usr/bin/env",
+        "arch",
+        "-x86_64",
+        "/usr/bin/env",
         f"DYLD_FALLBACK_LIBRARY_PATH={DYLD_FALLBACK_LIBRARY_PATH_VALUE}",
         *command,
     ]
@@ -203,8 +212,8 @@ def _dyld_wrapped_command(*command: str) -> list[str]:
 def lithium_wine_exec(
     prefix_dir: Path,
     *args: str,
-    extra_dll_overrides: Optional[str] = None,
-    winedebug: Optional[str] = None,
+    extra_dll_overrides: str | None = None,
+    winedebug: str | None = None,
 ) -> int:
     """Run a command against a prefix with all the env plumbing this stack needs."""
     require_wine_build()
@@ -224,7 +233,9 @@ def lithium_wine_exec(
         # shell happens to have set, rather than silently deferring to it.
         env["WINEDEBUG"] = winedebug
 
-    proc = subprocess.run(_dyld_wrapped_command(str(WINE_BIN), *args), env=env)
+    proc = subprocess.run(
+        _dyld_wrapped_command(str(WINE_BIN), *args), check=False, env=env
+    )
     return proc.returncode
 
 
@@ -244,7 +255,9 @@ def lithium_winetricks_exec(prefix_dir: Path, *verbs: str) -> int:
     # own DYLD_* stripping regardless of this wrapper -- see
     # _dyld_wrapped_command's docstring. So this won't fix DYLD propagation
     # into wine calls winetricks makes internally, but doesn't hurt either.
-    proc = subprocess.run(_dyld_wrapped_command("winetricks", *verbs), env=env)
+    proc = subprocess.run(
+        _dyld_wrapped_command("winetricks", *verbs), check=False, env=env
+    )
     return proc.returncode
 
 
@@ -258,9 +271,13 @@ def _log(message: str) -> None:
 _QUIET = False
 
 
-def _run(command: list[str], *, cwd: Optional[Path] = None, env: Optional[dict] = None) -> None:
+def _run(
+    command: list[str], *, cwd: Path | None = None, env: dict | None = None
+) -> None:
     if _QUIET:
-        proc = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True)
+        proc = subprocess.run(
+            command, check=False, cwd=cwd, env=env, capture_output=True, text=True
+        )
         if proc.returncode != 0:
             if proc.stdout:
                 typer.echo(proc.stdout, nl=False)
@@ -269,12 +286,12 @@ def _run(command: list[str], *, cwd: Optional[Path] = None, env: Optional[dict] 
             raise typer.Exit(proc.returncode)
         return
 
-    proc = subprocess.run(command, cwd=cwd, env=env)
+    proc = subprocess.run(command, check=False, cwd=cwd, env=env)
     if proc.returncode != 0:
         raise typer.Exit(proc.returncode)
 
 
-def _git_describe(repo_dir: Path) -> Optional[str]:
+def _git_describe(repo_dir: Path) -> str | None:
     """Best-effort `git describe --tags` on a source checkout.
 
     Reports what source is checked out, not a guarantee the compiled
@@ -286,13 +303,14 @@ def _git_describe(repo_dir: Path) -> Optional[str]:
         return None
     proc = subprocess.run(
         ["git", "-C", str(repo_dir), "describe", "--tags", "--always"],
+        check=False,
         capture_output=True,
         text=True,
     )
     return proc.stdout.strip() if proc.returncode == 0 else None
 
 
-def _dxvk_version() -> Optional[str]:
+def _dxvk_version() -> str | None:
     """Read the git-describe-derived version DXVK actually compiled with.
 
     Ground truth from the build artifact itself (meson generates this
@@ -312,7 +330,7 @@ def _build_sanity_checks() -> None:
         raise typer.Exit(1)
 
     xcode_path = subprocess.run(
-        ["xcode-select", "-p"], capture_output=True, text=True
+        ["xcode-select", "-p"], check=False, capture_output=True, text=True
     ).stdout.strip()
     if "Xcode.app" not in xcode_path:
         typer.echo(
@@ -324,7 +342,10 @@ def _build_sanity_checks() -> None:
         raise typer.Exit(1)
 
     if not shutil.which("brew", path="/opt/homebrew/bin"):
-        typer.echo("error: arm64 Homebrew not found at /opt/homebrew (install it first)", err=True)
+        typer.echo(
+            "error: arm64 Homebrew not found at /opt/homebrew (install it first)",
+            err=True,
+        )
         raise typer.Exit(1)
 
 
@@ -332,9 +353,18 @@ def _build_arm64_brew_deps() -> None:
     _log("Installing arm64 Homebrew build dependencies...")
     _run(
         [
-            "/opt/homebrew/bin/brew", "install",
-            "autoconf", "automake", "pkgconf", "meson", "ninja", "gettext",
-            "bison", "mingw-w64", "innoextract", "winetricks",
+            "/opt/homebrew/bin/brew",
+            "install",
+            "autoconf",
+            "automake",
+            "pkgconf",
+            "meson",
+            "ninja",
+            "gettext",
+            "bison",
+            "mingw-w64",
+            "innoextract",
+            "winetricks",
         ]
     )
 
@@ -344,18 +374,32 @@ def _build_x86_64_brew_deps() -> None:
         _log("Bootstrapping a second, x86_64 Homebrew prefix at /usr/local...")
         _log("(this needs your admin password interactively)")
         install_script = subprocess.run(
-            ["curl", "-fsSL", "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"],
+            [
+                "curl",
+                "-fsSL",
+                "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh",
+            ],
+            check=True,
             capture_output=True,
             text=True,
-            check=True,
         ).stdout
         _run(["arch", "-x86_64", "/bin/bash", "-c", install_script])
 
     _log("Installing x86_64 Homebrew runtime dependencies...")
     _run(
         [
-            "arch", "-x86_64", "/usr/local/bin/brew", "install",
-            "freetype", "sdl2", "gnutls", "mpg123", "gstreamer", "libffi", "bzip2", "zlib",
+            "arch",
+            "-x86_64",
+            "/usr/local/bin/brew",
+            "install",
+            "freetype",
+            "sdl2",
+            "gnutls",
+            "mpg123",
+            "gstreamer",
+            "libffi",
+            "bzip2",
+            "zlib",
         ]
     )
 
@@ -380,12 +424,21 @@ def _build_x86_64_brew_deps() -> None:
 def _build_moltenvk() -> None:
     if not MOLTENVK_SRC.is_dir():
         _log("Cloning MoltenVK...")
-        _run(["git", "clone", "https://github.com/KhronosGroup/MoltenVK.git", str(MOLTENVK_SRC)])
+        _run(
+            [
+                "git",
+                "clone",
+                "https://github.com/KhronosGroup/MoltenVK.git",
+                str(MOLTENVK_SRC),
+            ]
+        )
 
     _run(["git", "fetch", "--tags"], cwd=MOLTENVK_SRC)
     _run(["git", "checkout", MOLTENVK_REF], cwd=MOLTENVK_SRC)
 
-    dylib = MOLTENVK_SRC / "Package/Release/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib"
+    dylib = (
+        MOLTENVK_SRC / "Package/Release/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib"
+    )
     if dylib.is_file():
         _log("MoltenVK already built, skipping.")
         return
@@ -394,9 +447,16 @@ def _build_moltenvk() -> None:
     _run(["./fetchDependencies", "--macos", "-v"], cwd=MOLTENVK_SRC)
     _run(
         [
-            "xcodebuild", "build", "-project", "MoltenVKPackaging.xcodeproj",
-            "-scheme", "MoltenVK Package (macOS only)",
-            "-configuration", "Release", "ARCHS=x86_64", "ONLY_ACTIVE_ARCH=NO",
+            "xcodebuild",
+            "build",
+            "-project",
+            "MoltenVKPackaging.xcodeproj",
+            "-scheme",
+            "MoltenVK Package (macOS only)",
+            "-configuration",
+            "Release",
+            "ARCHS=x86_64",
+            "ONLY_ACTIVE_ARCH=NO",
         ],
         cwd=MOLTENVK_SRC,
     )
@@ -404,11 +464,15 @@ def _build_moltenvk() -> None:
 
 def _apply_patch(repo_dir: Path, patch_path: Path) -> None:
     """Apply a patch if not already applied (checked via a dry-run reverse-apply)."""
-    already_applied = subprocess.run(
-        ["git", "apply", "--check", "--reverse", str(patch_path)],
-        cwd=repo_dir,
-        capture_output=True,
-    ).returncode == 0
+    already_applied = (
+        subprocess.run(
+            ["git", "apply", "--check", "--reverse", str(patch_path)],
+            cwd=repo_dir,
+            check=False,
+            capture_output=True,
+        ).returncode
+        == 0
+    )
     if not already_applied:
         _log(f"Applying {patch_path.name}...")
         _run(["git", "apply", str(patch_path)], cwd=repo_dir)
@@ -433,9 +497,13 @@ def _build_wine() -> None:
     moltenvk_lib = MOLTENVK_SRC / "Package/Release/MoltenVK/dynamic/dylib/macOS"
 
     if not (wine_build_dir / "Makefile").is_file():
-        _log(f"Configuring Wine ({WINE_REF}, x86_64+i386 WoW64, Mac driver, GStreamer, MoltenVK)...")
+        _log(
+            f"Configuring Wine ({WINE_REF}, x86_64+i386 WoW64, Mac driver, GStreamer, MoltenVK)..."
+        )
         env = os.environ.copy()
-        env["PATH"] = f"{BISON_PATH}:/opt/homebrew/bin:/usr/local/bin:{env.get('PATH', '')}"
+        env["PATH"] = (
+            f"{BISON_PATH}:/opt/homebrew/bin:/usr/local/bin:{env.get('PATH', '')}"
+        )
         env["PKG_CONFIG_PATH"] = (
             f"{LITHIUM_ROOT / 'build' / 'extra-pkgconfig'}:/usr/local/lib/pkgconfig:/usr/local/share/pkgconfig"
         )
@@ -452,8 +520,12 @@ def _build_wine() -> None:
         # configure's output even though the .dylib files are right there.
         _run(
             [
-                "arch", "-x86_64", str(WINE_SRC / "configure"),
-                "--enable-archs=i386,x86_64", "--without-x", "--without-wayland",
+                "arch",
+                "-x86_64",
+                str(WINE_SRC / "configure"),
+                "--enable-archs=i386,x86_64",
+                "--without-x",
+                "--without-wayland",
             ],
             cwd=wine_build_dir,
             env=env,
@@ -464,7 +536,9 @@ def _build_wine() -> None:
     _log("Building Wine (this takes a while)...")
     env = os.environ.copy()
     env["PATH"] = f"{BISON_PATH}:/opt/homebrew/bin:/usr/local/bin:{env.get('PATH', '')}"
-    _run(["arch", "-x86_64", "make", f"-j{os.cpu_count()}"], cwd=wine_build_dir, env=env)
+    _run(
+        ["arch", "-x86_64", "make", f"-j{os.cpu_count()}"], cwd=wine_build_dir, env=env
+    )
 
 
 def _build_dxvk_arch(cross_file: str, meson_build_dir: Path, label: str) -> None:
@@ -472,8 +546,13 @@ def _build_dxvk_arch(cross_file: str, meson_build_dir: Path, label: str) -> None
         _log(f"Configuring DXVK ({label}, mingw cross build)...")
         _run(
             [
-                "meson", "setup", "--cross-file", str(DXVK_SRC / cross_file),
-                "-Dbuildtype=release", str(meson_build_dir), str(DXVK_SRC),
+                "meson",
+                "setup",
+                "--cross-file",
+                str(DXVK_SRC / cross_file),
+                "-Dbuildtype=release",
+                str(meson_build_dir),
+                str(DXVK_SRC),
             ]
         )
     else:
@@ -486,7 +565,14 @@ def _build_dxvk_arch(cross_file: str, meson_build_dir: Path, label: str) -> None
 def _build_dxvk() -> None:
     if not PROTON_SRC.is_dir():
         _log("Cloning Proton (for the dxvk submodule)...")
-        _run(["git", "clone", "https://github.com/ValveSoftware/Proton.git", str(PROTON_SRC)])
+        _run(
+            [
+                "git",
+                "clone",
+                "https://github.com/ValveSoftware/Proton.git",
+                str(PROTON_SRC),
+            ]
+        )
 
     # Pinning Proton itself also pins which dxvk commit the submodule
     # resolves to -- Proton's tree records an exact commit for that path.
@@ -541,9 +627,13 @@ def build(
 @app.command()
 def clean(
     moltenvk: bool = typer.Option(
-        False, "--moltenvk", help="Also wipe MoltenVK's built Package/ output (slowest to rebuild)"
+        False,
+        "--moltenvk",
+        help="Also wipe MoltenVK's built Package/ output (slowest to rebuild)",
     ),
-    force: bool = typer.Option(False, "--force", "-f", help="Skip the confirmation prompt"),
+    force: bool = typer.Option(
+        False, "--force", "-f", help="Skip the confirmation prompt"
+    ),
 ) -> None:
     """Wipe build output so the next `lithium build` is a real from-scratch rebuild.
 
@@ -589,7 +679,10 @@ def _install_wine_runtime(dest_dir: Path) -> Path:
     runtime. Configure was run without --prefix, so its default (/usr/local)
     is where DESTDIR lands the tree.
     """
-    _run(["arch", "-x86_64", "make", "install-lib", f"DESTDIR={dest_dir}"], cwd=WINE_BUILD_DIR)
+    _run(
+        ["arch", "-x86_64", "make", "install-lib", f"DESTDIR={dest_dir}"],
+        cwd=WINE_BUILD_DIR,
+    )
     return dest_dir / "usr" / "local"
 
 
@@ -597,7 +690,7 @@ def _package_manifest(version: str, arch: str) -> dict:
     return {
         "lithium_version": version,
         "arch": arch,
-        "created": datetime.now(timezone.utc).isoformat(),
+        "created": datetime.now(UTC).isoformat(),
         "wine_ref": _git_describe(WINE_SRC) or "unknown",
         "moltenvk_ref": _git_describe(MOLTENVK_SRC) or "unknown",
         "dxvk_version": _dxvk_version() or "unknown",
@@ -624,7 +717,9 @@ def package() -> None:
     side yet, this only produces the artifact.
     """
     if platform.system() != "Darwin" or platform.machine() != "arm64":
-        typer.echo("error: `lithium package` targets Apple Silicon macOS only", err=True)
+        typer.echo(
+            "error: `lithium package` targets Apple Silicon macOS only", err=True
+        )
         raise typer.Exit(1)
 
     missing = []
@@ -641,7 +736,9 @@ def package() -> None:
     if not moltenvk_dylib.is_file():
         missing.append(f"MoltenVK dylib ({moltenvk_dylib})")
     if missing:
-        typer.echo("error: build is incomplete (run 'lithium build' first). Missing:", err=True)
+        typer.echo(
+            "error: build is incomplete (run 'lithium build' first). Missing:", err=True
+        )
         for item in missing:
             typer.echo(f"  - {item}", err=True)
         raise typer.Exit(1)
@@ -667,12 +764,19 @@ def package() -> None:
 
             tar.add(wine_tree, arcname=f"{base_name}/wine")
             for sub, dll in DXVK_DLLS:
-                tar.add(DXVK_BUILD_DIR / sub / dll, arcname=f"{base_name}/dxvk/{sub}/{dll}")
-                tar.add(DXVK32_BUILD_DIR / sub / dll, arcname=f"{base_name}/dxvk32/{sub}/{dll}")
+                tar.add(
+                    DXVK_BUILD_DIR / sub / dll, arcname=f"{base_name}/dxvk/{sub}/{dll}"
+                )
+                tar.add(
+                    DXVK32_BUILD_DIR / sub / dll,
+                    arcname=f"{base_name}/dxvk32/{sub}/{dll}",
+                )
             tar.add(moltenvk_dylib, arcname=f"{base_name}/moltenvk/libMoltenVK.dylib")
 
     sha256 = _sha256_file(archive_path)
-    (DIST_DIR / f"{base_name}.tar.gz.sha256").write_text(f"{sha256}  {base_name}.tar.gz\n")
+    (DIST_DIR / f"{base_name}.tar.gz.sha256").write_text(
+        f"{sha256}  {base_name}.tar.gz\n"
+    )
 
     size_mb = archive_path.stat().st_size / (1024 * 1024)
     _log(f"Done: {archive_path} ({size_mb:.0f} MB, sha256 {sha256[:12]}...)")
@@ -691,11 +795,17 @@ def doctor() -> None:
     table.add_column("Status")
     table.add_column("Detail")
 
-    def status_cell(is_ok: bool, ok_text: str = "OK", missing_text: str = "MISSING") -> str:
+    def status_cell(
+        is_ok: bool, ok_text: str = "OK", missing_text: str = "MISSING"
+    ) -> str:
         return f"[green]{ok_text}[/green]" if is_ok else f"[red]{missing_text}[/red]"
 
     wine_ok = os.access(WINE_BIN, os.X_OK)
-    wine_detail = (_git_describe(WINE_SRC) or "unknown (external/wine not found)") if wine_ok else str(WINE_BIN)
+    wine_detail = (
+        (_git_describe(WINE_SRC) or "unknown (external/wine not found)")
+        if wine_ok
+        else str(WINE_BIN)
+    )
     table.add_row("Wine binary", status_cell(wine_ok), wine_detail)
     ok = ok and wine_ok
 
@@ -704,12 +814,16 @@ def doctor() -> None:
         dll_ok = path.is_file()
         table.add_row(f"DXVK {dll}", status_cell(dll_ok), "" if dll_ok else str(path))
         ok = ok and dll_ok
-    table.add_row("DXVK version", "[dim]--[/dim]", _dxvk_version() or "unknown (not built)")
+    table.add_row(
+        "DXVK version", "[dim]--[/dim]", _dxvk_version() or "unknown (not built)"
+    )
 
     for sub, dll in DXVK_DLLS:
         path32 = DXVK32_BUILD_DIR / sub / dll
         dll32_ok = path32.is_file()
-        table.add_row(f"DXVK32 {dll}", status_cell(dll32_ok), "" if dll32_ok else str(path32))
+        table.add_row(
+            f"DXVK32 {dll}", status_cell(dll32_ok), "" if dll32_ok else str(path32)
+        )
         ok = ok and dll32_ok
 
     moltenvk_dylib = MOLTENVK_DYLIB_DIR / "libMoltenVK.dylib"
@@ -765,7 +879,7 @@ def prefix_list() -> None:
 @prefix_app.command("create")
 def prefix_create(
     name: str = typer.Argument(..., help="Name of the prefix to create"),
-    with_: Optional[str] = typer.Option(
+    with_: str | None = typer.Option(
         None,
         "--with",
         metavar="VERBS",
@@ -785,7 +899,9 @@ def prefix_create(
         typer.echo("error: --with was given but lists no verbs", err=True)
         raise typer.Exit(1)
     if verbs and not shutil.which("winetricks"):
-        typer.echo("error: --with needs winetricks (`brew install winetricks`)", err=True)
+        typer.echo(
+            "error: --with needs winetricks (`brew install winetricks`)", err=True
+        )
         raise typer.Exit(1)
 
     prefix_dir = prefix_path(name)
@@ -794,10 +910,14 @@ def prefix_create(
         raise typer.Exit(1)
 
     prefix_dir.mkdir(parents=True)
-    typer.echo(f"Creating prefix '{name}' at {prefix_dir} (first boot is slow under Rosetta, be patient)...")
+    typer.echo(
+        f"Creating prefix '{name}' at {prefix_dir} (first boot is slow under Rosetta, be patient)..."
+    )
     # Disable mscoree during first boot only, to skip the "Wine Mono Installer"
     # nag dialog -- it's unrelated to whether the game itself needs .NET.
-    returncode = lithium_wine_exec(prefix_dir, "wineboot", "--init", extra_dll_overrides="mscoree=")
+    returncode = lithium_wine_exec(
+        prefix_dir, "wineboot", "--init", extra_dll_overrides="mscoree="
+    )
     if returncode != 0:
         raise typer.Exit(returncode)
 
@@ -832,7 +952,9 @@ def prefix_create(
 
 
 @prefix_app.command("kill")
-def prefix_kill(name: str = typer.Argument(..., help="Name of the prefix to shut down")) -> None:
+def prefix_kill(
+    name: str = typer.Argument(..., help="Name of the prefix to shut down"),
+) -> None:
     """Cleanly shut down a prefix's Wine session."""
     require_wine_build()
 
@@ -848,7 +970,9 @@ def prefix_kill(name: str = typer.Argument(..., help="Name of the prefix to shut
 @prefix_app.command("remove")
 def prefix_remove(
     name: str = typer.Argument(..., help="Name of the prefix to delete"),
-    force: bool = typer.Option(False, "--force", "-f", help="Skip the confirmation prompt"),
+    force: bool = typer.Option(
+        False, "--force", "-f", help="Skip the confirmation prompt"
+    ),
 ) -> None:
     """Delete a Wine prefix and everything in it.
 
@@ -879,7 +1003,9 @@ def prefix_remove(
 
 def _ps_lines() -> list[str]:
     """Raw `ps -eo pid=,args=` output, one process per line, no header."""
-    proc = subprocess.run(["ps", "-eo", "pid=,args="], capture_output=True, text=True)
+    proc = subprocess.run(
+        ["ps", "-eo", "pid=,args="], check=False, capture_output=True, text=True
+    )
     return proc.stdout.splitlines()
 
 
@@ -893,7 +1019,7 @@ def _wineserver_pids() -> list[int]:
     return pids
 
 
-def _wineserver_prefix(pid: int) -> Optional[str]:
+def _wineserver_prefix(pid: int) -> str | None:
     """Which prefix a running wineserver PID belongs to, if any.
 
     wineserver keeps an open directory handle on its WINEPREFIX root for
@@ -902,7 +1028,9 @@ def _wineserver_prefix(pid: int) -> Optional[str]:
     than parsing lsof's columnar output, since that's simpler and just as
     reliable for this purpose.
     """
-    proc = subprocess.run(["lsof", "-p", str(pid)], capture_output=True, text=True)
+    proc = subprocess.run(
+        ["lsof", "-p", str(pid)], check=False, capture_output=True, text=True
+    )
     if proc.returncode != 0 or not PREFIXES_DIR.is_dir():
         return None
     for prefix_dir in PREFIXES_DIR.iterdir():
@@ -911,7 +1039,7 @@ def _wineserver_prefix(pid: int) -> Optional[str]:
     return None
 
 
-def _running_exe(prefix_dir: Path) -> Optional[tuple[str, int]]:
+def _running_exe(prefix_dir: Path) -> tuple[str, int] | None:
     """The first real Windows .exe currently running under a prefix, if any.
 
     Wine's own internal helper processes (winedevice.exe, rundll32.exe,
@@ -967,12 +1095,17 @@ def ps() -> None:
 @app.command(context_settings={"ignore_unknown_options": True})
 def winetricks(
     name: str = typer.Argument(..., help="Name of the prefix to install into"),
-    verbs: list[str] = typer.Argument(..., help="Winetricks verbs, e.g. vcrun2019 dotnet48 corefonts"),
+    verbs: list[str] = typer.Argument(
+        ..., help="Winetricks verbs, e.g. vcrun2019 dotnet48 corefonts"
+    ),
 ) -> None:
     """Install common Windows dependencies (VC++ redist, .NET, etc.) via winetricks."""
     prefix_dir = prefix_path(name)
     if not prefix_dir.is_dir():
-        typer.echo(f"error: no such prefix: {name} (run 'lithium prefix create {name}' first)", err=True)
+        typer.echo(
+            f"error: no such prefix: {name} (run 'lithium prefix create {name}' first)",
+            err=True,
+        )
         raise typer.Exit(1)
 
     returncode = lithium_winetricks_exec(prefix_dir, *verbs)
@@ -991,12 +1124,15 @@ def _looks_like_host_path(exe: str) -> bool:
     return "/" in exe
 
 
-def _run_exe(name: str, exe: str, args: list[str], debug: Optional[str] = None) -> None:
+def _run_exe(name: str, exe: str, args: list[str], debug: str | None = None) -> None:
     require_wine_build()
 
     prefix_dir = prefix_path(name)
     if not prefix_dir.is_dir():
-        typer.echo(f"error: no such prefix: {name} (run 'lithium prefix create {name}' first)", err=True)
+        typer.echo(
+            f"error: no such prefix: {name} (run 'lithium prefix create {name}' first)",
+            err=True,
+        )
         raise typer.Exit(1)
 
     # Preflight the target path -- a typo otherwise fails deep inside Wine
@@ -1013,8 +1149,10 @@ def _run_exe(name: str, exe: str, args: list[str], debug: Optional[str] = None) 
 def run(
     name: str = typer.Argument(..., help="Name of the prefix to run in"),
     exe: str = typer.Argument(..., help="Path to the Windows executable"),
-    args: Optional[list[str]] = typer.Argument(None, help="Extra arguments passed to the executable"),
-    debug: Optional[str] = typer.Option(
+    args: list[str] | None = typer.Argument(
+        None, help="Extra arguments passed to the executable"
+    ),
+    debug: str | None = typer.Option(
         None,
         "--debug",
         help="Set WINEDEBUG for this run, e.g. --debug=+relay or --debug=+server,+loaddll",
@@ -1028,8 +1166,10 @@ def run(
 def install(
     name: str = typer.Argument(..., help="Name of the prefix to install into"),
     exe: str = typer.Argument(..., help="Path to the Windows installer"),
-    args: Optional[list[str]] = typer.Argument(None, help="Extra arguments passed to the installer"),
-    debug: Optional[str] = typer.Option(
+    args: list[str] | None = typer.Argument(
+        None, help="Extra arguments passed to the installer"
+    ),
+    debug: str | None = typer.Option(
         None,
         "--debug",
         help="Set WINEDEBUG for this run, e.g. --debug=+relay or --debug=+server,+loaddll",

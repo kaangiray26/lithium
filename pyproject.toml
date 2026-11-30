@@ -16,7 +16,7 @@ dependencies = [
 lithium = "lithium:app"
 
 [build-system]
-requires = ["uv_build>=0.11.14,<0.12.0"]
+requires = ["uv_build>=0.13,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
@@ -24,8 +24,15 @@ module-name = "lithium"
 
 [dependency-groups]
 dev = [
+    "pre-commit>=4.7.0",
     "pytest>=9.1.1",
+    "ruff>=0.17.6",
+    "ty>=0.0.115",
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# typer's idiom is `typer.Argument(...)` in parameter defaults.
+"src/lithium/__init__.py" = ["B008"]
 
 [tool.pytest.ini_options]
 # Without this, a bare `pytest` recurses into external/ (the multi-GB

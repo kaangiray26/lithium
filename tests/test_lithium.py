@@ -9,6 +9,7 @@ filesystem, so no real Wine/DXVK/MoltenVK build is needed to run these.
 import stat
 import subprocess
 import tarfile
+import unittest.mock
 from pathlib import Path
 
 import pytest
@@ -43,6 +44,48 @@ def test_dyld_wrapped_command():
         == f"DYLD_FALLBACK_LIBRARY_PATH={lithium.DYLD_FALLBACK_LIBRARY_PATH_VALUE}"
     )
     assert result[4:] == ["wine", "cmd", "/c", "echo hi"]
+
+
+def test_dyld_wrapped_command_arm64_skips_rosetta(monkeypatch):
+    monkeypatch.setattr(lithium, "IS_ARM64_WINE", True)
+    result = lithium._dyld_wrapped_command("wine", "cmd", "/c", "echo hi")
+    assert result[:2] == [
+        "/usr/bin/env",
+        f"DYLD_FALLBACK_LIBRARY_PATH={lithium.DYLD_FALLBACK_LIBRARY_PATH_VALUE}",
+    ]
+    assert result[2:] == ["wine", "cmd", "/c", "echo hi"]
+
+
+def test_write_bzip2_pc_per_arch(tmp_path):
+    for arch, expected_prefix in (
+        ("x86_64", "/usr/local/opt/bzip2"),
+        ("arm64", "/opt/homebrew/opt/bzip2"),
+    ):
+        with unittest.mock.patch.object(lithium, "LITHIUM_ROOT", tmp_path):
+            pc_dir = lithium._write_bzip2_pc(arch)
+        assert pc_dir == tmp_path / "build" / f"extra-pkgconfig-{arch}"
+        content = (pc_dir / "bzip2.pc").read_text()
+        assert f"prefix={expected_prefix}" in content
+
+
+def test_doctor_arm64_warns_without_provisioning_profile(monkeypatch, tmp_path, capsys):
+
+    fake_wine = tmp_path / "wine"
+    fake_wine.write_bytes(b"#!")
+    fake_wine.chmod(0o755)
+    monkeypatch.setattr(lithium, "WINE_BIN", fake_wine)
+    monkeypatch.setattr(lithium, "WINE_BUILD_DIR", tmp_path)
+    monkeypatch.setattr(lithium, "WINE_APP_DIR", tmp_path / "loader" / "wine.app")
+    monkeypatch.setattr(lithium, "IS_ARM64_WINE", True)
+    monkeypatch.setattr(lithium, "WINE_SRC", tmp_path / "external-wine")
+    monkeypatch.setattr(lithium, "DXVK_BUILD_DIR", tmp_path / "dxvk-empty")
+    monkeypatch.setattr(lithium, "DXVK32_BUILD_DIR", tmp_path / "dxvk32-empty")
+    monkeypatch.setattr(lithium, "MOLTENVK_DYLIB_DIR", tmp_path / "mvk-empty")
+    runner = CliRunner()
+    result = runner.invoke(lithium.app, ["doctor"])
+    # doctor exits non-zero when the stack is incomplete (missing profile)
+    assert result.exit_code == 1
+    assert "no provisioning profile" in result.output
 
 
 def test_prefix_path():

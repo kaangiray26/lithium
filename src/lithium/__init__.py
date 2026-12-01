@@ -69,13 +69,37 @@ LITHIUM_ROOT = _detect_lithium_root()
 # upstream trees, not Lithium's own code.
 EXTERNAL_DIR = LITHIUM_ROOT / "external"
 
-WINE_BUILD_DIR = LITHIUM_ROOT / "build" / "wine"
+# --- Wine architecture variant -------------------------------------------
+# "x86_64" (default): Wine is built as an x86_64 binary and runs entirely
+# under Rosetta 2 -- works on every Apple Silicon macOS version.
+# "arm64": Wine 11.23+ builds as a native ARM64 binary (requires macOS 27+);
+# Rosetta then only translates the game's x86_64 PE code and DXVK, while
+# Wine's unix side (loader, ntdll, wineserver, mac driver) runs natively.
+# Selected via LITHIUM_WINE_ARCH.
+WINE_ARCH = os.environ.get("LITHIUM_WINE_ARCH", "x86_64")
+IS_ARM64_WINE = WINE_ARCH == "arm64"
+
+if IS_ARM64_WINE:
+    WINE_BUILD_DIR = LITHIUM_ROOT / "build" / "wine-arm64"
+    # Wine's ARM64 macOS loader is a signed .app bundle, not a bare binary.
+    WINE_APP_DIR = WINE_BUILD_DIR / "loader" / "wine.app"
+    WINE_LOADER_REL = "loader/wine.app/Contents/MacOS/wine"
+    HOMEBREW_PREFIX = "/opt/homebrew"
+    MOLTENVK_ARCH = "arm64"
+else:
+    WINE_BUILD_DIR = LITHIUM_ROOT / "build" / "wine"
+    # Unused in the x86_64 layout (no .app bundle); defined for a uniform type.
+    WINE_APP_DIR = WINE_BUILD_DIR / "loader" / "wine.app"
+    WINE_LOADER_REL = "loader/wine"
+    HOMEBREW_PREFIX = "/usr/local"
+    MOLTENVK_ARCH = "x86_64"
+
 # Overridable so a `lithium package` archive's `wine/bin/{wine,wineserver}`
 # (a `make install-lib` tree, different shape than the dev build tree above
 # -- see `_install_wine_runtime`) can be used directly without a full
 # `lithium build`.
 WINE_BIN = Path(
-    os.environ.get("LITHIUM_WINE_BIN", str(WINE_BUILD_DIR / "loader" / "wine"))
+    os.environ.get("LITHIUM_WINE_BIN", str(WINE_BUILD_DIR / WINE_LOADER_REL))
 )
 WINESERVER_BIN = Path(
     os.environ.get(
@@ -110,10 +134,13 @@ DXVK32_BUILD_DIR = Path(
     os.environ.get("LITHIUM_DXVK32_DIR", str(DXVK32_MESON_BUILD_DIR / "src"))
 )
 
+# Per-arch MoltenVK output: the xcodeproj always writes to Package/Release,
+# so `lithium build` copies each architecture's dylib+ICD out to its own dir
+# (x86_64 for the Rosetta Wine build, arm64 for the native Wine build).
 MOLTENVK_DYLIB_DIR = Path(
     os.environ.get(
         "LITHIUM_MOLTENVK_DIR",
-        str(EXTERNAL_DIR / "MoltenVK/Package/Release/MoltenVK/dynamic/dylib/macOS"),
+        str(LITHIUM_ROOT / "build" / "moltenvk" / MOLTENVK_ARCH),
     )
 )
 
@@ -125,9 +152,14 @@ DIST_DIR = LITHIUM_ROOT / "dist"
 # x86_64 Homebrew prefix at /usr/local for runtime dylibs.
 EXTRA_PATH = "/opt/homebrew/opt/bison/bin:/opt/homebrew/bin:/usr/local/bin"
 
-# Wine can't dlopen these x86_64 Homebrew dylibs via the default fallback
-# path in this environment (see docs memory) -- point it at them explicitly.
-DYLD_FALLBACK_LIBRARY_PATH_VALUE = f"/usr/local/lib:/usr/local/opt/freetype/lib:/usr/local/opt/gnutls/lib:{MOLTENVK_DYLIB_DIR}"
+# Wine can't dlopen these Homebrew dylibs via the default fallback path in
+# this environment (see docs memory) -- point it at them explicitly. The
+# prefix depends on the Wine architecture (x86_64 tree at /usr/local,
+# native tree at /opt/homebrew).
+DYLD_FALLBACK_LIBRARY_PATH_VALUE = (
+    f"{HOMEBREW_PREFIX}/lib:{HOMEBREW_PREFIX}/opt/freetype/lib:"
+    f"{HOMEBREW_PREFIX}/opt/gnutls/lib:{MOLTENVK_DYLIB_DIR}"
+)
 
 # Use DXVK's native DLLs instead of Wine's built-in Direct3D implementations.
 WINEDLLOVERRIDES_VALUE = "d3d8,d3d9,d3d10core,d3d11,dxgi=n"
@@ -135,7 +167,7 @@ WINEDLLOVERRIDES_VALUE = "d3d8,d3d9,d3d10core,d3d11,dxgi=n"
 # winegstreamer (video/audio codec support) needs the actual GStreamer
 # plugins findable at runtime, not just its shared libs (already covered
 # by DYLD_FALLBACK_LIBRARY_PATH_VALUE above).
-GST_PLUGIN_PATH_VALUE = "/usr/local/lib/gstreamer-1.0"
+GST_PLUGIN_PATH_VALUE = f"{HOMEBREW_PREFIX}/lib/gstreamer-1.0"
 
 # Pin the present interval so a game's own in-game VSync toggle can't
 # trigger a live swapchain reconfiguration -- that's a confirmed trigger
@@ -151,12 +183,11 @@ DXVK_CONFIG_VALUE = "dxgi.syncInterval = 1"
 # day you built it. See docs/plan.md Phases 0-2 and project_lithium_build_env
 # / project_lithium_dxvk_patches in memory for the "why" behind each pin.
 WINE_SRC = EXTERNAL_DIR / "wine"
-WINE_REF = "wine-11.16"
+WINE_REF = "wine-11.23"
+DXVK_SRC = EXTERNAL_DIR / "dxvk"
+DXVK_REF = "v3.2"  # latest stable tag as of writing; upstream now has ARM64EC support
 MOLTENVK_SRC = EXTERNAL_DIR / "MoltenVK"
 MOLTENVK_REF = "v1.4.2"  # latest stable tag as of writing; no v1.4.3 tag yet
-PROTON_SRC = EXTERNAL_DIR / "Proton"
-PROTON_REF = "proton-11.0-2"  # latest stable tag as of writing
-DXVK_SRC = PROTON_SRC / "dxvk"  # pinned via PROTON_REF's recorded submodule commit
 # Patches ship as package data (PACKAGE_DIR, not LITHIUM_ROOT) so they're
 # available whether lithium is a dev checkout or an installed wheel --
 # LITHIUM_ROOT/patches only exists in the former.
@@ -200,6 +231,13 @@ def _dyld_wrapped_command(*command: str) -> list[str]:
     restricted shell (e.g. winetricks' `#!/bin/sh`) -- shells re-trigger
     the same stripping on their own inherited environment regardless.
     """
+    if IS_ARM64_WINE:
+        # Native ARM64 Wine needs no Rosetta arch wrapper.
+        return [
+            "/usr/bin/env",
+            f"DYLD_FALLBACK_LIBRARY_PATH={DYLD_FALLBACK_LIBRARY_PATH_VALUE}",
+            *command,
+        ]
     return [
         "arch",
         "-x86_64",
@@ -349,24 +387,83 @@ def _build_sanity_checks() -> None:
         raise typer.Exit(1)
 
 
+def _brew_missing(brew_bin: str, formulas: list[str]) -> list[str]:
+    """Which of `formulas` are not installed in `brew_bin`'s prefix.
+
+    Keeps `lithium build` idempotent: re-running brew install on an
+    already-satisfied prefix still re-resolves the full dependency graph
+    and can trigger huge rebuilds of unrelated deps (e.g. an llvm source
+    build for gstreamer) that may fail. Only install what's missing.
+    """
+    installed = set(
+        subprocess.run(
+            [brew_bin, "list", "--formula"],
+            check=False,
+            capture_output=True,
+            text=True,
+        ).stdout.split()
+    )
+
+    # Homebrew migrated sdl2 to an sdl2-compat alias (SDL3 backend): the
+    # requested name never shows up in `brew list` on its own.
+    def present(f: str) -> bool:
+        return f in installed or f"{f}-compat" in installed
+
+    return [f for f in formulas if not present(f)]
+
+
 def _build_arm64_brew_deps() -> None:
     _log("Installing arm64 Homebrew build dependencies...")
-    _run(
-        [
-            "/opt/homebrew/bin/brew",
-            "install",
-            "autoconf",
-            "automake",
-            "pkgconf",
-            "meson",
-            "ninja",
-            "gettext",
-            "bison",
-            "mingw-w64",
-            "innoextract",
-            "winetricks",
-        ]
-    )
+    formulas = [
+        "autoconf",
+        "automake",
+        "pkgconf",
+        "meson",
+        "ninja",
+        "gettext",
+        "bison",
+        "mingw-w64",
+        "innoextract",
+        "winetricks",
+    ]
+    missing = _brew_missing("/opt/homebrew/bin/brew", formulas)
+    if not missing:
+        _log("All arm64 Homebrew build dependencies already installed, skipping.")
+        return
+    _run(["/opt/homebrew/bin/brew", "install", *missing])
+
+
+# Runtime dylib deps are identical for both prefixes (only the Homebrew
+# prefix differs: /usr/local for x86_64 Wine, /opt/homebrew for native).
+RUNTIME_FORMULAS = [
+    "freetype",
+    "sdl2",
+    "gnutls",
+    "mpg123",
+    "gstreamer",
+    "libffi",
+    "bzip2",
+    "zlib",
+]
+
+
+def _brew_install_missing(prefix_bin: str, label: str) -> None:
+    """Install only the missing RUNTIME_FORMULAS in a Homebrew prefix.
+
+    The x86_64 prefix lives at /usr/local, whose brew must run translated.
+    """
+    missing = _brew_missing(prefix_bin, RUNTIME_FORMULAS)
+    if not missing:
+        _log(f"All {label} Homebrew runtime dependencies already installed, skipping.")
+        return
+    _log(f"Installing {label} Homebrew runtime dependencies: {' '.join(missing)}")
+    cmd_prefix = [] if prefix_bin.startswith("/opt") else ["arch", "-x86_64"]
+    _run([*cmd_prefix, prefix_bin, "install", *missing])
+
+
+def _build_arm64_runtime_deps() -> None:
+    """Native Homebrew runtime deps for the ARM64 Wine build (/opt/homebrew)."""
+    _brew_install_missing("/opt/homebrew/bin/brew", "arm64")
 
 
 def _build_x86_64_brew_deps() -> None:
@@ -385,40 +482,66 @@ def _build_x86_64_brew_deps() -> None:
         ).stdout
         _run(["arch", "-x86_64", "/bin/bash", "-c", install_script])
 
-    _log("Installing x86_64 Homebrew runtime dependencies...")
-    _run(
-        [
-            "arch",
-            "-x86_64",
-            "/usr/local/bin/brew",
-            "install",
-            "freetype",
-            "sdl2",
-            "gnutls",
-            "mpg123",
-            "gstreamer",
-            "libffi",
-            "bzip2",
-            "zlib",
-        ]
-    )
+    _brew_install_missing("/usr/local/bin/brew", "x86_64")
+    # Note: the keg-only bzip2 .pc shim Homebrew lacks is written per-arch
+    # by _write_bzip2_pc() at Wine configure time.
 
-    # Homebrew's bzip2 ships no .pc file, which breaks freetype2's pkg-config
-    # `Requires: bzip2` -- write one by hand.
-    extra_pkgconfig_dir = LITHIUM_ROOT / "build" / "extra-pkgconfig"
-    extra_pkgconfig_dir.mkdir(parents=True, exist_ok=True)
-    (extra_pkgconfig_dir / "bzip2.pc").write_text(
-        "prefix=/usr/local/opt/bzip2\n"
-        "exec_prefix=${prefix}\n"
-        "libdir=${exec_prefix}/lib\n"
-        "includedir=${prefix}/include\n"
-        "\n"
-        "Name: bzip2\n"
-        "Description: bzip2 compression library\n"
-        "Version: 1.0.8\n"
-        "Libs: -L${libdir} -lbz2\n"
-        "Cflags: -I${includedir}\n"
+
+def _moltenvk_package_dylib_arch() -> str | None:
+    """Architecture of the currently-built Package/Release dylib, if any."""
+    dylib = (
+        MOLTENVK_SRC / "Package/Release/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib"
     )
+    if not dylib.is_file():
+        return None
+    out = subprocess.run(
+        ["lipo", "-archs", str(dylib)], check=False, capture_output=True, text=True
+    ).stdout.split()
+    return out[0] if out else None
+
+
+def _build_moltenvk_arch(arch: str) -> None:
+    """Build MoltenVK for one architecture and copy it to build/moltenvk/<arch>.
+
+    The xcodeproj always writes to Package/Release (whatever ARCHS was last
+    used), so each arch's output is copied out immediately; the copy doubles
+    as the per-arch up-to-date check.
+    """
+    out_dir = LITHIUM_ROOT / "build" / "moltenvk" / arch
+    dylib_out = out_dir / "libMoltenVK.dylib"
+    if dylib_out.is_file():
+        _log(f"MoltenVK ({arch}) already built, skipping.")
+        return
+
+    package_dylib = (
+        MOLTENVK_SRC / "Package/Release/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib"
+    )
+    if _moltenvk_package_dylib_arch() != arch:
+        _log(f"Building MoltenVK ({arch}; this takes a while)...")
+        _run(["./fetchDependencies", "--macos", "-v"], cwd=MOLTENVK_SRC)
+        _run(
+            [
+                "xcodebuild",
+                "build",
+                "-project",
+                "MoltenVKPackaging.xcodeproj",
+                "-scheme",
+                "MoltenVK Package (macOS only)",
+                "-configuration",
+                "Release",
+                f"ARCHS={arch}",
+                "ONLY_ACTIVE_ARCH=NO",
+            ],
+            cwd=MOLTENVK_SRC,
+        )
+    else:
+        _log(f"MoltenVK ({arch}) already in Package/Release, copying out.")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(package_dylib, dylib_out)
+    icd = package_dylib.parent / "MoltenVK_icd.json"
+    if icd.is_file():
+        shutil.copy2(icd, out_dir / "MoltenVK_icd.json")
 
 
 def _build_moltenvk() -> None:
@@ -436,30 +559,11 @@ def _build_moltenvk() -> None:
     _run(["git", "fetch", "--tags"], cwd=MOLTENVK_SRC)
     _run(["git", "checkout", MOLTENVK_REF], cwd=MOLTENVK_SRC)
 
-    dylib = (
-        MOLTENVK_SRC / "Package/Release/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib"
-    )
-    if dylib.is_file():
-        _log("MoltenVK already built, skipping.")
-        return
-
-    _log("Building MoltenVK (this takes a while)...")
-    _run(["./fetchDependencies", "--macos", "-v"], cwd=MOLTENVK_SRC)
-    _run(
-        [
-            "xcodebuild",
-            "build",
-            "-project",
-            "MoltenVKPackaging.xcodeproj",
-            "-scheme",
-            "MoltenVK Package (macOS only)",
-            "-configuration",
-            "Release",
-            "ARCHS=x86_64",
-            "ONLY_ACTIVE_ARCH=NO",
-        ],
-        cwd=MOLTENVK_SRC,
-    )
+    # Only the architecture the current Wine build consumes (x86_64 for the
+    # Rosetta Wine build, arm64 for the native one -- see WINE_ARCH). The
+    # other arch is built on demand by running the build with the other
+    # LITHIUM_WINE_ARCH.
+    _build_moltenvk_arch(MOLTENVK_ARCH)
 
 
 def _apply_patch(repo_dir: Path, patch_path: Path) -> None:
@@ -480,12 +584,35 @@ def _apply_patch(repo_dir: Path, patch_path: Path) -> None:
         _log(f"{patch_path.name} already applied, skipping.")
 
 
+def _write_bzip2_pc(arch: str) -> Path:
+    """Generate the per-arch bzip2 .pc shim Homebrew's keg-only bzip2 needs."""
+    pkgconfig_dir = LITHIUM_ROOT / "build" / f"extra-pkgconfig-{arch}"
+    pkgconfig_dir.mkdir(parents=True, exist_ok=True)
+    prefix = "/opt/homebrew/opt/bzip2" if arch == "arm64" else "/usr/local/opt/bzip2"
+    (pkgconfig_dir / "bzip2.pc").write_text(
+        f"prefix={prefix}\n"
+        "exec_prefix=${prefix}\n"
+        "libdir=${exec_prefix}/lib\n"
+        "includedir=${prefix}/include\n"
+        "\n"
+        "Name: bzip2\n"
+        "Description: bzip2 compression library\n"
+        "Version: 1.0.8\n"
+        "Libs: -L${libdir} -lbz2\n"
+        "Cflags: -I${includedir}\n"
+    )
+    return pkgconfig_dir
+
+
 def _build_wine() -> None:
     if not WINE_SRC.is_dir():
         _log("Cloning WineHQ wine...")
         _run(["git", "clone", "https://gitlab.winehq.org/wine/wine.git", str(WINE_SRC)])
 
     _run(["git", "fetch", "--tags"], cwd=WINE_SRC)
+    # Drop the previously-applied build patches so switching refs can't fail
+    # on a dirty tree (we re-apply WINE_PATCHES right after the checkout).
+    _run(["git", "reset", "--hard", "HEAD"], cwd=WINE_SRC)
     _run(["git", "checkout", WINE_REF], cwd=WINE_SRC)
 
     for patch_path in WINE_PATCHES:
@@ -494,20 +621,42 @@ def _build_wine() -> None:
     wine_build_dir = WINE_BUILD_DIR
     wine_build_dir.mkdir(parents=True, exist_ok=True)
     moltenvk_include = MOLTENVK_SRC / "Package/Release/MoltenVK/include"
-    moltenvk_lib = MOLTENVK_SRC / "Package/Release/MoltenVK/dynamic/dylib/macOS"
+    moltenvk_lib = MOLTENVK_DYLIB_DIR
+
+    if IS_ARM64_WINE:
+        _build_arm64_runtime_deps()
 
     if not (wine_build_dir / "Makefile").is_file():
         _log(
-            f"Configuring Wine ({WINE_REF}, x86_64+i386 WoW64, Mac driver, GStreamer, MoltenVK)..."
+            f"Configuring Wine ({WINE_REF}, {WINE_ARCH} host, x86_64+i386 WoW64, Mac driver, GStreamer, MoltenVK)..."
         )
         env = os.environ.copy()
         env["PATH"] = (
             f"{BISON_PATH}:/opt/homebrew/bin:/usr/local/bin:{env.get('PATH', '')}"
         )
+        pkgconfig_dir = _write_bzip2_pc(WINE_ARCH)
         env["PKG_CONFIG_PATH"] = (
-            f"{LITHIUM_ROOT / 'build' / 'extra-pkgconfig'}:/usr/local/lib/pkgconfig:/usr/local/share/pkgconfig"
+            f"{pkgconfig_dir}:{HOMEBREW_PREFIX}/lib/pkgconfig:{HOMEBREW_PREFIX}/share/pkgconfig"
         )
-        env["CC"] = "gcc -std=gnu23 -m64"
+        if IS_ARM64_WINE:
+            # Native ARM64 build: host toolchain targets arm64 naturally.
+            env["CC"] = "gcc -std=gnu23"
+            # Optional: a provisioning profile granting the restricted
+            # com.apple.developer.cross-architecture-support entitlement
+            # (free Personal Teams cannot get one -- Apple rejects it). It's
+            # copied into wine.app/Contents/embedded.provisionprofile by the
+            # build. Without it the loader is killed by AMFI at launch.
+            if provisioning_profile := os.environ.get("LITHIUM_PROVISIONING_PROFILE"):
+                env["PROVISIONING_PROFILE"] = provisioning_profile
+            # The profile validates against the signing certificate, so a
+            # real identity must sign the bundle ("-" = ad-hoc won't do).
+            if codesign_identity := os.environ.get("LITHIUM_CODESIGN_IDENTITY"):
+                env["CODESIGN_IDENTITY"] = codesign_identity
+        else:
+            # -arch x86_64 (not just running under Rosetta): recent Apple
+            # clang/ld versions keep targeting arm64 even when the driver
+            # runs translated, so the target triple must be set explicitly.
+            env["CC"] = "gcc -std=gnu23 -arch x86_64"
         env["CPPFLAGS"] = f"-I{moltenvk_include}"
         env["LDFLAGS"] = f"-L{moltenvk_lib}"
         # Wine itself is built as a native x86_64 macOS binary (see
@@ -518,18 +667,14 @@ def _build_wine() -> None:
         # gnutls, gstreamer, ...) as wrong-architecture, which surfaces as a
         # misleading "-lfreetype not found" / "-lgnutls not found" in
         # configure's output even though the .dylib files are right there.
-        _run(
-            [
-                "arch",
-                "-x86_64",
-                str(WINE_SRC / "configure"),
-                "--enable-archs=i386,x86_64",
-                "--without-x",
-                "--without-wayland",
-            ],
-            cwd=wine_build_dir,
-            env=env,
-        )
+        configure_cmd: list[str] = [
+            *([] if IS_ARM64_WINE else ["arch", "-x86_64"]),
+            str(WINE_SRC / "configure"),
+            "--enable-archs=i386,x86_64",
+            "--without-x",
+            "--without-wayland",
+        ]
+        _run(configure_cmd, cwd=wine_build_dir, env=env)
     else:
         _log("Wine already configured, skipping configure step.")
 
@@ -537,7 +682,13 @@ def _build_wine() -> None:
     env = os.environ.copy()
     env["PATH"] = f"{BISON_PATH}:/opt/homebrew/bin:/usr/local/bin:{env.get('PATH', '')}"
     _run(
-        ["arch", "-x86_64", "make", f"-j{os.cpu_count()}"], cwd=wine_build_dir, env=env
+        [
+            *([] if IS_ARM64_WINE else ["arch", "-x86_64"]),
+            "make",
+            f"-j{os.cpu_count()}",
+        ],
+        cwd=wine_build_dir,
+        env=env,
     )
 
 
@@ -563,22 +714,23 @@ def _build_dxvk_arch(cross_file: str, meson_build_dir: Path, label: str) -> None
 
 
 def _build_dxvk() -> None:
-    if not PROTON_SRC.is_dir():
-        _log("Cloning Proton (for the dxvk submodule)...")
+    if not DXVK_SRC.is_dir():
+        _log("Cloning upstream DXVK...")
         _run(
             [
                 "git",
                 "clone",
-                "https://github.com/ValveSoftware/Proton.git",
-                str(PROTON_SRC),
+                "https://github.com/doitsujin/dxvk.git",
+                str(DXVK_SRC),
             ]
         )
 
-    # Pinning Proton itself also pins which dxvk commit the submodule
-    # resolves to -- Proton's tree records an exact commit for that path.
-    _run(["git", "fetch", "--tags"], cwd=PROTON_SRC)
-    _run(["git", "checkout", PROTON_REF], cwd=PROTON_SRC)
-    _run(["git", "submodule", "update", "--init", "dxvk"], cwd=PROTON_SRC)
+    _run(["git", "fetch", "--tags"], cwd=DXVK_SRC)
+    _run(["git", "reset", "--hard", "HEAD"], cwd=DXVK_SRC)
+    _run(["git", "checkout", DXVK_REF], cwd=DXVK_SRC)
+    # DXVK 3.x moved Vulkan-Headers, SPIRV-Headers, mingw-directx-headers,
+    # libdisplay-info, and dxbc-spirv into git submodules.
+    _run(["git", "submodule", "update", "--init", "--recursive"], cwd=DXVK_SRC)
 
     _apply_patch(DXVK_SRC, DXVK_PATCH)
 
@@ -615,7 +767,8 @@ def build(
     try:
         _build_sanity_checks()
         _build_arm64_brew_deps()
-        _build_x86_64_brew_deps()
+        if not IS_ARM64_WINE:
+            _build_x86_64_brew_deps()
         _build_moltenvk()
         _build_wine()
         _build_dxvk()
@@ -806,9 +959,27 @@ def doctor() -> None:
         if wine_ok
         else str(WINE_BIN)
     )
+    wine_arch_detail = (
+        f"{WINE_ARCH} ({'native' if IS_ARM64_WINE else 'runs under Rosetta 2'})"
+    )
+    if IS_ARM64_WINE:
+        # Native ARM64 Wine needs macOS 27+ (custom x18 ABI, new loader).
+        try:
+            macos_major = int(platform.mac_ver()[0].split(".")[0])
+        except ValueError:
+            macos_major = 0
+        if macos_major < 27:
+            wine_arch_detail += (
+                f" -- needs macOS 27+, found {platform.mac_ver()[0] or 'unknown'}"
+            )
+            ok = False
+        profile = WINE_APP_DIR / "Contents" / "embedded.provisionprofile"
+        if wine_ok and not profile.is_file():
+            wine_arch_detail += " -- no provisioning profile; AMFI will kill the loader at launch (set LITHIUM_PROVISIONING_PROFILE + LITHIUM_CODESIGN_IDENTITY and rebuild)"
+            ok = False
     table.add_row("Wine binary", status_cell(wine_ok), wine_detail)
+    table.add_row("Wine arch", status_cell(True), wine_arch_detail)
     ok = ok and wine_ok
-
     for sub, dll in DXVK_DLLS:
         path = DXVK_BUILD_DIR / sub / dll
         dll_ok = path.is_file()

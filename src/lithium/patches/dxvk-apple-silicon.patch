@@ -1,10 +1,10 @@
 diff --git a/src/dxvk/dxvk_device_info.cpp b/src/dxvk/dxvk_device_info.cpp
-index c45e62bc..e3ba289d 100644
+index 6e821e96..a1e3a298 100644
 --- a/src/dxvk/dxvk_device_info.cpp
 +++ b/src/dxvk/dxvk_device_info.cpp
-@@ -777,7 +777,12 @@ namespace dxvk {
+@@ -864,7 +864,12 @@ namespace dxvk {
        ENABLE_FEATURE(core.features, fillModeNonSolid, true),
-       ENABLE_FEATURE(core.features, fragmentStoresAndAtomics, false),
+       ENABLE_FEATURE(core.features, fragmentStoresAndAtomics, true),
        ENABLE_FEATURE(core.features, fullDrawIndexUint32, true),
 -      ENABLE_FEATURE(core.features, geometryShader, true),
 +      // Apple GPUs (Metal, via MoltenVK) have no geometry shader hardware
@@ -15,10 +15,10 @@ index c45e62bc..e3ba289d 100644
 +      ENABLE_FEATURE(core.features, geometryShader, false),
        ENABLE_FEATURE(core.features, imageCubeArray, true),
        ENABLE_FEATURE(core.features, independentBlend, true),
-       ENABLE_FEATURE(core.features, logicOp, false),
-@@ -789,7 +794,10 @@ namespace dxvk {
+       ENABLE_FEATURE(core.features, largePoints, false),
+@@ -877,7 +882,10 @@ namespace dxvk {
        ENABLE_FEATURE(core.features, sampleRateShading, true),
-       ENABLE_FEATURE(core.features, samplerAnisotropy, false),
+       ENABLE_FEATURE(core.features, samplerAnisotropy, true),
        ENABLE_FEATURE(core.features, shaderClipDistance, true),
 -      ENABLE_FEATURE(core.features, shaderCullDistance, true),
 +      // Metal has no cull-distance equivalent; MoltenVK always reports this
@@ -27,8 +27,8 @@ index c45e62bc..e3ba289d 100644
 +      ENABLE_FEATURE(core.features, shaderCullDistance, false),
        ENABLE_FEATURE(core.features, shaderFloat64, false),
        ENABLE_FEATURE(core.features, shaderImageGatherExtended, true),
-       ENABLE_FEATURE(core.features, shaderInt16, false),
-@@ -869,8 +877,9 @@ namespace dxvk {
+       ENABLE_FEATURE(core.features, shaderInt16, true),
+@@ -961,8 +969,9 @@ namespace dxvk {
        ENABLE_EXT_FEATURE(extCustomBorderColor, customBorderColors, false),
        ENABLE_EXT_FEATURE(extCustomBorderColor, customBorderColorWithoutFormat, false),
  
@@ -40,8 +40,8 @@ index c45e62bc..e3ba289d 100644
  
        /* Controls depth bias behaviour with emulated depth formats */
        ENABLE_EXT_FEATURE(extDepthBiasControl, depthBiasControl, false),
-@@ -923,9 +932,9 @@ namespace dxvk {
-       ENABLE_EXT_FEATURE(extPageableDeviceLocalMemory, pageableDeviceLocalMemory, false),
+@@ -1023,9 +1032,9 @@ namespace dxvk {
+       ENABLE_EXT_FEATURE(extPresentTiming, presentAtRelativeTime, false),
  
        /* Robustness, all features effectively required for correctness */
 -      ENABLE_EXT_FEATURE(extRobustness2, robustBufferAccess2, true),
@@ -52,8 +52,8 @@ index c45e62bc..e3ba289d 100644
  
        /* Sample locations, used to "disable" MSAA rendering */
        ENABLE_EXT(extSampleLocations, false),
-@@ -959,8 +968,8 @@ namespace dxvk {
-       ENABLE_EXT(khrLoadStoreOpNone, false),
+@@ -1070,8 +1079,8 @@ namespace dxvk {
+       ENABLE_EXT(khrLoadStoreOpNone, true),
  
        /* Maintenance features, relied on in various parts of the code */
 -      ENABLE_EXT_FEATURE(khrMaintenance5, maintenance5, true),
@@ -61,13 +61,13 @@ index c45e62bc..e3ba289d 100644
 +      ENABLE_EXT_FEATURE(khrMaintenance5, maintenance5, false), // be lenient in case MoltenVK's support is partial
 +      ENABLE_EXT_FEATURE(khrMaintenance6, maintenance6, false), // ditto
        ENABLE_EXT_FEATURE(khrMaintenance7, maintenance7, false),
- 
-       /* Dependency for graphics pipeline library */
+       ENABLE_EXT_FEATURE(khrMaintenance8, maintenance8, false),
+       ENABLE_EXT_FEATURE(khrMaintenance9, maintenance9, false),
 diff --git a/src/dxvk/dxvk_instance.cpp b/src/dxvk/dxvk_instance.cpp
-index f893dc5c..59257faf 100644
+index a7cb07b9..ef71ef27 100644
 --- a/src/dxvk/dxvk_instance.cpp
 +++ b/src/dxvk/dxvk_instance.cpp
-@@ -253,6 +253,9 @@ namespace dxvk {
+@@ -255,6 +255,9 @@ namespace dxvk {
        info.enabledExtensionCount    = extensionNames.size();
        info.ppEnabledExtensionNames  = extensionNames.data();
  
@@ -77,21 +77,21 @@ index f893dc5c..59257faf 100644
        VkResult status = m_vkl->vkCreateInstance(&info, nullptr, &instance);
  
        if (status != VK_SUCCESS) {
-@@ -371,6 +374,7 @@ namespace dxvk {
-       &extensions.extDebugUtils,
+@@ -374,6 +377,7 @@ namespace dxvk {
        &extensions.extSurfaceMaintenance1,
+       &extensions.extSwapchainColorSpace,
        &extensions.khrGetSurfaceCapabilities2,
 +      &extensions.khrPortabilityEnumeration,
        &extensions.khrSurface,
        &extensions.khrSurfaceMaintenance1,
      }};
 diff --git a/src/dxvk/dxvk_instance.h b/src/dxvk/dxvk_instance.h
-index b302ae0d..b9aa0fc8 100644
+index 37d7d2d6..01e438e2 100644
 --- a/src/dxvk/dxvk_instance.h
 +++ b/src/dxvk/dxvk_instance.h
-@@ -29,6 +29,7 @@ namespace dxvk {
-     VkExtensionProperties extDebugUtils               = vk::makeExtension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+@@ -30,6 +30,7 @@ namespace dxvk {
      VkExtensionProperties extSurfaceMaintenance1      = vk::makeExtension(VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
+     VkExtensionProperties extSwapchainColorSpace      = vk::makeExtension(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
      VkExtensionProperties khrGetSurfaceCapabilities2  = vk::makeExtension(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
 +    VkExtensionProperties khrPortabilityEnumeration   = vk::makeExtension(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
      VkExtensionProperties khrSurface                  = vk::makeExtension(VK_KHR_SURFACE_EXTENSION_NAME);
